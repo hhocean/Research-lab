@@ -4,11 +4,11 @@
 
 ResearchOS is an experiment-first toolkit for defining research tasks, recording controlled experiments, and preserving reproducible research records.
 
-The core research question is whether structured research memory can improve AI agents on multi-step, open-ended research tasks. v0.2 adds a versioned task and deterministic scoring so that comparison can start.
+The core research question is whether structured research memory can improve AI agents on multi-step, open-ended research tasks. v0.3 records trajectories and compares two scored runs.
 
 ## Current status
 
-**v0.2 measurable task slice.** This release provides:
+**v0.3 trajectory and comparison slice.** This release provides:
 
 - A typed experiment schema with validation
 - Explicit lifecycle states
@@ -16,6 +16,8 @@ The core research question is whether structured research memory can improve AI 
 - Versioned research datasets
 - A built-in sourced-conclusion task
 - Deterministic evaluation scores
+- Trajectory collection for running experiments
+- Pairwise experiment comparison
 - A CLI with JSON output
 - A reproducible verification workflow
 
@@ -54,6 +56,10 @@ researchos experiment set-status --json agent-eval-001 COMPLETED
 researchos dataset load-builtin --json
 researchos task get --json --dataset tasks-v1 cite-sources-001
 researchos evaluate --json --dataset tasks-v1 --submission submission.json
+researchos trajectory append --json agent-eval-001 \
+  --action read_source --observation "Opened src-notes." --source-ids src-notes
+researchos trajectory list --json agent-eval-001
+researchos compare --json with-memory without-memory
 researchos verify --json
 ```
 

@@ -91,3 +91,15 @@ class TaskNotFoundError(ResearchOSError):
 
 class EvaluationError(ResearchOSError):
     code = "EVALUATION_ERROR"
+
+
+class TrajectoryStateError(ResearchOSError):
+    code = "TRAJECTORY_STATE_ERROR"
+
+
+class TrajectoryValidationError(ResearchOSError):
+    code = "TRAJECTORY_VALIDATION_ERROR"
+
+
+class ComparisonError(ResearchOSError):
+    code = "COMPARISON_ERROR"

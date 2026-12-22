@@ -12,6 +12,7 @@ from typing import Any
 from pydantic import ValidationError
 
 from researchos.builtin import builtin_tasks_v1
+from researchos.compare import compare_experiments
 from researchos.config import resolve_db_path
 from researchos.dataset import DatasetVersion, build_dataset
 from researchos.doctor import collect_doctor_report
@@ -19,6 +20,7 @@ from researchos.errors import ResearchOSError
 from researchos.evaluate import Submission, evaluate_experiment, score_submission
 from researchos.experiment import Experiment, ExperimentStatus
 from researchos.store import SQLiteStore
+from researchos.trajectory import parse_source_ids, summarize_trajectory
 from researchos.verify import run_verification
 
 
@@ -187,6 +189,42 @@ def build_parser() -> argparse.ArgumentParser:
     evaluate.add_argument("--dataset", required=True)
     evaluate.add_argument("--submission", required=True)
 
+    trajectory = subparsers.add_parser(
+        "trajectory", help="Append and list experiment trajectory steps."
+    )
+    trajectory_sub = trajectory.add_subparsers(dest="trajectory_command")
+    append_step = trajectory_sub.add_parser(
+        "append", help="Append one step to a RUNNING experiment."
+    )
+    append_step.add_argument(
+        "--json", action="store_true", default=argparse.SUPPRESS, help=argparse.SUPPRESS
+    )
+    append_step.add_argument("experiment_id")
+    append_step.add_argument("--action", required=True)
+    append_step.add_argument("--observation", required=True)
+    append_step.add_argument(
+        "--source-ids",
+        default="",
+        help="Comma-separated source IDs or a JSON list.",
+    )
+
+    list_steps = trajectory_sub.add_parser(
+        "list", help="List trajectory steps for an experiment."
+    )
+    list_steps.add_argument(
+        "--json", action="store_true", default=argparse.SUPPRESS, help=argparse.SUPPRESS
+    )
+    list_steps.add_argument("experiment_id")
+
+    compare = subparsers.add_parser(
+        "compare", help="Compare two scored experiments on the same task."
+    )
+    compare.add_argument(
+        "--json", action="store_true", default=argparse.SUPPRESS, help=argparse.SUPPRESS
+    )
+    compare.add_argument("left_id")
+    compare.add_argument("right_id")
+
     return parser
 
 
@@ -264,6 +302,37 @@ def dispatch(args: argparse.Namespace) -> dict[str, Any] | None:
         dataset = store.get_dataset(args.dataset)
         report = score_submission(dataset, load_submission(args.submission))
         return {"ok": True, "report": report.model_dump(mode="json")}
+    if args.command == "trajectory":
+        if not args.trajectory_command:
+            raise ResearchOSError("Missing trajectory subcommand")
+        store = SQLiteStore(resolve_db_path(args.db))
+        if args.trajectory_command == "append":
+            try:
+                source_ids = parse_source_ids(args.source_ids)
+            except ValueError as exc:
+                raise ResearchOSError(str(exc)) from exc
+            step = store.append_trajectory_step(
+                args.experiment_id,
+                action=args.action,
+                observation=args.observation,
+                source_ids=source_ids,
+            )
+            return {"ok": True, "step": step.canonical_dict()}
+        if args.trajectory_command == "list":
+            steps = store.list_trajectory(args.experiment_id)
+            return {
+                "ok": True,
+                "experiment_id": args.experiment_id,
+                "steps": [step.canonical_dict() for step in steps],
+                "summary": summarize_trajectory(steps),
+            }
+        raise ResearchOSError(
+            f"Unknown trajectory subcommand: {args.trajectory_command}"
+        )
+    if args.command == "compare":
+        store = SQLiteStore(resolve_db_path(args.db))
+        comparison = compare_experiments(store, args.left_id, args.right_id)
+        return {"ok": True, "comparison": comparison}
     raise ResearchOSError(f"Unknown command: {args.command}")
 
 
@@ -320,6 +389,15 @@ def emit_success(args: argparse.Namespace, payload: dict[str, Any]) -> None:
             print(f"- {check['name']}: {mark}")
             if check.get("detail"):
                 print(f"  {check['detail']}")
+        return
+    if command == "trajectory" and args.trajectory_command == "list":
+        summary = payload["summary"]
+        print(
+            f"{summary['step_count']} step(s), "
+            f"{summary['unique_source_count']} source(s)"
+        )
+        for step in payload["steps"]:
+            print(f"{step['step_index']}\t{step['action']}\t{step['observation']}")
         return
     if command == "dataset" and args.dataset_command == "list":
         print(f"{payload['count']} dataset(s)")

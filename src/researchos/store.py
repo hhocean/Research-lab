@@ -20,9 +20,12 @@ from researchos.errors import (
     ExperimentNotFoundError,
     ExperimentValidationError,
     StoreError,
+    TrajectoryStateError,
+    TrajectoryValidationError,
 )
 from researchos.experiment import Experiment, ExperimentStatus, utc_now
 from researchos.lifecycle import assert_metrics_writable, assert_transition
+from researchos.trajectory import TrajectoryStep
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS experiments (
@@ -39,6 +42,14 @@ CREATE TABLE IF NOT EXISTS datasets (
     record_json TEXT NOT NULL,
     content_hash TEXT NOT NULL,
     created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS trajectory_steps (
+    experiment_id TEXT NOT NULL,
+    step_index INTEGER NOT NULL,
+    record_json TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (experiment_id, step_index),
+    FOREIGN KEY (experiment_id) REFERENCES experiments(experiment_id)
 );
 """
 
@@ -223,6 +234,79 @@ class SQLiteStore:
             raise StoreError(f"Failed to list datasets: {exc}") from exc
         return [self._decode_dataset(row["record_json"]) for row in rows]
 
+    def append_trajectory_step(
+        self,
+        experiment_id: str,
+        action: str,
+        observation: str,
+        source_ids: list[str] | None = None,
+    ) -> TrajectoryStep:
+        try:
+            with self._transaction() as connection:
+                current = self._get_locked(connection, experiment_id)
+                if current.status != ExperimentStatus.RUNNING:
+                    raise TrajectoryStateError(
+                        "trajectory steps can only be appended while RUNNING; "
+                        f"{experiment_id} is {current.status.value}"
+                    )
+                row = connection.execute(
+                    """
+                    SELECT COALESCE(MAX(step_index), -1) AS max_index
+                    FROM trajectory_steps WHERE experiment_id = ?
+                    """,
+                    (experiment_id,),
+                ).fetchone()
+                step_index = int(row["max_index"]) + 1
+                try:
+                    step = TrajectoryStep(
+                        experiment_id=experiment_id,
+                        step_index=step_index,
+                        action=action,
+                        observation=observation,
+                        source_ids=source_ids or [],
+                    )
+                except Exception as exc:
+                    raise TrajectoryValidationError(str(exc)) from exc
+                connection.execute(
+                    """
+                    INSERT INTO trajectory_steps (
+                        experiment_id, step_index, record_json, created_at
+                    ) VALUES (?, ?, ?, ?)
+                    """,
+                    (
+                        step.experiment_id,
+                        step.step_index,
+                        step.canonical_json(),
+                        step.created_at.isoformat(),
+                    ),
+                )
+        except (
+            ExperimentNotFoundError,
+            TrajectoryStateError,
+            TrajectoryValidationError,
+        ):
+            raise
+        except sqlite3.Error as exc:
+            raise StoreError(f"Failed to append trajectory step: {exc}") from exc
+        steps = self.list_trajectory(experiment_id)
+        return steps[-1]
+
+    def list_trajectory(self, experiment_id: str) -> list[TrajectoryStep]:
+        self.get_experiment(experiment_id)
+        try:
+            with self._connect() as connection:
+                rows = connection.execute(
+                    """
+                    SELECT record_json FROM trajectory_steps
+                    WHERE experiment_id = ?
+                    ORDER BY step_index ASC
+                    """,
+                    (experiment_id,),
+                ).fetchall()
+        except sqlite3.Error as exc:
+            raise StoreError(f"Failed to list trajectory: {exc}") from exc
+        return [self._decode_step(row["record_json"]) for row in rows]
+
     def persist_metrics(
         self, experiment_id: str, metrics: dict[str, float]
     ) -> Experiment:
@@ -278,6 +362,13 @@ class SQLiteStore:
             return DatasetVersion.model_validate(payload)
         except (json.JSONDecodeError, ValidationError) as exc:
             raise StoreError(f"Stored dataset record is corrupt: {exc}") from exc
+
+    def _decode_step(self, record_json: str) -> TrajectoryStep:
+        try:
+            payload = json.loads(record_json)
+            return TrajectoryStep.model_validate(payload)
+        except (json.JSONDecodeError, ValidationError) as exc:
+            raise StoreError(f"Stored trajectory step is corrupt: {exc}") from exc
 
     def _write_row(
         self,

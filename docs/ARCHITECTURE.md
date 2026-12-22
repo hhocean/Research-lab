@@ -1,6 +1,6 @@
 # ResearchOS architecture
 
-ResearchOS is a local experiment registry. v0.2 adds versioned research tasks and deterministic scoring on top of validated experiment records.
+ResearchOS is a local experiment registry. v0.3 records agent trajectories and compares two scored experiments on the same task and dataset.
 
 ## Modules
 
@@ -15,6 +15,8 @@ ResearchOS is a local experiment registry. v0.2 adds versioned research tasks an
 | `researchos.dataset` | Versioned tasks, sources, and content hashes |
 | `researchos.evaluate` | Deterministic submission scoring |
 | `researchos.builtin` | Built-in `tasks-v1` dataset |
+| `researchos.trajectory` | Step records and trajectory summaries |
+| `researchos.compare` | Pairwise metric and trajectory comparison |
 
 `ai-infrastructure-research/` is a separate nested research project. It is not part of the ResearchOS runtime.
 
@@ -64,6 +66,12 @@ The built-in task `cite-sources-001` asks for a sourced conclusion. Scoring is d
 - `claims_are_sourced`
 - `within_step_budget`
 - `score`: mean of the four criteria
+
+## Trajectories and comparison
+
+Trajectory steps can be appended only while an experiment is `RUNNING`. Step indexes start at 0 and increase by 1. After `COMPLETED` or `FAILED`, the trajectory is frozen and remains readable.
+
+Comparison requires the same `task_name` and `dataset_version`, and both experiments must already have metrics. The report includes metric deltas and trajectory summaries. It does not claim statistical significance.
 
 ## Configuration
 

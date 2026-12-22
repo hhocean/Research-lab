@@ -14,10 +14,14 @@
 - [x] Built-in `tasks-v1` research task
 - [x] Evaluation rubrics and scoring
 
+## v0.3 — trajectories and comparison
+
+- [x] Agent trajectory collection
+- [x] Pairwise experiment comparison
+
 ## Later
 
-- [ ] Agent trajectory collection
-- [ ] Experiment comparison and statistical analysis
+- [ ] Statistical analysis across repeated runs
 - [ ] Research memory and next-experiment suggestions
 - [ ] MCP interface for agent clients
 
@@ -32,4 +36,7 @@
 | Dataset versioning | `pytest tests/test_dataset.py` |
 | Task scoring | `pytest tests/test_evaluate.py` |
 | Dataset and evaluate CLI | `pytest tests/test_cli_eval.py` |
+| Trajectory collection | `pytest tests/test_trajectory.py` |
+| Experiment comparison | `pytest tests/test_compare.py` |
+| Trajectory and compare CLI | `pytest tests/test_cli_trajectory.py` |
 | Full suite | `bash scripts/verify.sh` |
