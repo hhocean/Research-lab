@@ -2,29 +2,58 @@
 
 **Open-source infrastructure for reproducible AI-agent research.**
 
-ResearchOS is an experiment-first toolkit for defining research tasks, running controlled experiments, evaluating agent behavior, and preserving reproducible research records.
+ResearchOS is an experiment-first toolkit for defining research tasks, recording controlled experiments, and preserving reproducible research records.
 
-The project starts with a deliberately small core: validated experiment records and SQLite persistence. It will grow toward dataset management, evaluation, trajectory collection, and research memory.
+The core research question is whether structured research memory can improve AI agents on multi-step, open-ended research tasks. v0.1 provides the experiment registry needed to run that comparison later.
 
 ## Current status
 
-**Early prototype — not production-ready.** The initial milestone provides:
+**v0.1 vertical slice.** This release provides:
 
-- A typed experiment schema with validation.
-- Explicit experiment lifecycle states.
-- SQLite-backed persistence.
-- Tests for schema validation and storage behavior.
+- A typed experiment schema with validation
+- Explicit lifecycle states
+- SQLite-backed persistence
+- A CLI with JSON output
+- A reproducible verification workflow
+
+`ai-infrastructure-research/` is a separate nested research project and is not part of the ResearchOS runtime.
 
 ## Quickstart
+
+Requires Python 3.10 or later.
 
 ```bash
 python -m venv .venv
 source .venv/bin/activate
 python -m pip install -e ".[dev]"
-pytest -q
+bash scripts/verify.sh
 ```
 
-## Example
+## CLI
+
+```bash
+researchos --help
+researchos doctor --json
+researchos experiment create --json \
+  --experiment-id agent-eval-001 \
+  --hypothesis "Structured memory improves task completion on multi-step tasks" \
+  --task-name research_task_completion \
+  --dataset-version tasks-v1 \
+  --model-name baseline-agent \
+  --parameters '{"temperature": 0, "max_steps": 10}' \
+  --random-seed 7 \
+  --code-revision abc1234
+researchos experiment get --json agent-eval-001
+researchos experiment list --json
+researchos experiment set-status --json agent-eval-001 RUNNING
+researchos experiment set-metrics --json agent-eval-001 --metrics '{"success_rate": 0.81}'
+researchos experiment set-status --json agent-eval-001 COMPLETED
+researchos verify --json
+```
+
+The database path defaults to `./researchos.db`. Override it with `--db` or `RESEARCHOS_DB`.
+
+## Python API
 
 ```python
 from researchos import Experiment, SQLiteStore
@@ -36,50 +65,34 @@ experiment = Experiment(
     dataset_version="tasks-v1",
     model_name="baseline-agent",
     parameters={"temperature": 0, "max_steps": 10},
+    random_seed=7,
+    code_revision="abc1234",
 )
 
 store = SQLiteStore("researchos.db")
 store.create_experiment(experiment)
-
 saved = store.get_experiment("agent-eval-001")
-print(saved.model_dump_json(indent=2))
+print(saved.canonical_json())
 ```
 
 ## Design principles
 
 1. **Reproducibility:** record the hypothesis, dataset version, model, parameters, seed, code revision, and measured metrics.
 2. **Evidence over claims:** distinguish measured results from notes and assumptions.
-3. **Small composable modules:** keep experiment records, storage, environments, and evaluation separate.
-4. **Traceability:** preserve experiment history rather than silently overwriting results.
+3. **Small composable modules:** keep experiment records, storage, and evaluation separate.
+4. **Traceability:** preserve experiment identity rather than silently overwriting records.
 5. **Research first:** infrastructure should support meaningful experiments, not become an end in itself.
-
-## Roadmap
-
-- [x] Experiment schema
-- [x] SQLite persistence
-- [ ] Dataset versioning and validation
-- [ ] Evaluation rubrics and scoring
-- [ ] Agent trajectory collection
-- [ ] Experiment comparison and statistical analysis
-- [ ] Research memory and next-experiment suggestions
-- [ ] MCP interface for agent clients
 
 ## Project structure
 
 ```text
 src/researchos/
-  experiment.py
-  sqlite_store.py
 tests/
-  test_experiment.py
-  test_storage.py
-docs/
-  ROADMAP.md
+scripts/verify.sh
+docs/ARCHITECTURE.md
+docs/ROADMAP.md
+ai-infrastructure-research/
 ```
-
-## Contributing
-
-Issues and focused pull requests are welcome. Start with the roadmap and open an issue before proposing a large architectural change.
 
 ## License
 
