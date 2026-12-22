@@ -8,10 +8,14 @@
 - [x] CLI create / get / list / status / metrics
 - [x] Verification workflow
 
+## v0.2 — measurable research task
+
+- [x] Dataset versioning and validation
+- [x] Built-in `tasks-v1` research task
+- [x] Evaluation rubrics and scoring
+
 ## Later
 
-- [ ] Dataset versioning and validation
-- [ ] Evaluation rubrics and scoring
 - [ ] Agent trajectory collection
 - [ ] Experiment comparison and statistical analysis
 - [ ] Research memory and next-experiment suggestions
@@ -25,4 +29,7 @@
 | Lifecycle invariants | `pytest tests/test_lifecycle.py` |
 | SQLite persistence | `pytest tests/test_store.py` |
 | CLI workflows | `pytest tests/test_cli.py` |
+| Dataset versioning | `pytest tests/test_dataset.py` |
+| Task scoring | `pytest tests/test_evaluate.py` |
+| Dataset and evaluate CLI | `pytest tests/test_cli_eval.py` |
 | Full suite | `bash scripts/verify.sh` |

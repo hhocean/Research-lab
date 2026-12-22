@@ -6,13 +6,17 @@ import argparse
 import json
 import sys
 import uuid
+from pathlib import Path
 from typing import Any
 
 from pydantic import ValidationError
 
+from researchos.builtin import builtin_tasks_v1
 from researchos.config import resolve_db_path
+from researchos.dataset import DatasetVersion, build_dataset
 from researchos.doctor import collect_doctor_report
 from researchos.errors import ResearchOSError
+from researchos.evaluate import Submission, evaluate_experiment, score_submission
 from researchos.experiment import Experiment, ExperimentStatus
 from researchos.store import SQLiteStore
 from researchos.verify import run_verification
@@ -26,7 +30,7 @@ def main(argv: list[str] | None = None) -> int:
     except ResearchOSError as exc:
         return emit_error(args, exc.code, exc.message, exit_code=1)
     except ValidationError as exc:
-        return emit_error(args, "EXPERIMENT_VALIDATION_ERROR", str(exc), exit_code=1)
+        return emit_error(args, "VALIDATION_ERROR", str(exc), exit_code=1)
     except json.JSONDecodeError as exc:
         return emit_error(args, "INVALID_JSON", str(exc), exit_code=1)
     except BrokenPipeError:
@@ -123,6 +127,66 @@ def build_parser() -> argparse.ArgumentParser:
     metrics_parser.add_argument("experiment_id")
     metrics_parser.add_argument("--metrics", required=True, help="JSON object.")
 
+    evaluate_parser = experiment_sub.add_parser(
+        "evaluate", help="Score a submission and persist metrics."
+    )
+    evaluate_parser.add_argument(
+        "--json", action="store_true", default=argparse.SUPPRESS, help=argparse.SUPPRESS
+    )
+    evaluate_parser.add_argument("experiment_id")
+    evaluate_parser.add_argument(
+        "--submission", required=True, help="Path to a submission JSON file."
+    )
+
+    dataset = subparsers.add_parser(
+        "dataset", help="Register and inspect versioned research datasets."
+    )
+    dataset_sub = dataset.add_subparsers(dest="dataset_command")
+
+    load_builtin = dataset_sub.add_parser(
+        "load-builtin", help="Register the built-in tasks-v1 dataset."
+    )
+    load_builtin.add_argument(
+        "--json", action="store_true", default=argparse.SUPPRESS, help=argparse.SUPPRESS
+    )
+
+    dataset_get = dataset_sub.add_parser("get", help="Retrieve one dataset version.")
+    dataset_get.add_argument(
+        "--json", action="store_true", default=argparse.SUPPRESS, help=argparse.SUPPRESS
+    )
+    dataset_get.add_argument("version")
+
+    dataset_list = dataset_sub.add_parser("list", help="List registered datasets.")
+    dataset_list.add_argument(
+        "--json", action="store_true", default=argparse.SUPPRESS, help=argparse.SUPPRESS
+    )
+
+    dataset_register = dataset_sub.add_parser(
+        "register", help="Register a dataset from a JSON file."
+    )
+    dataset_register.add_argument(
+        "--json", action="store_true", default=argparse.SUPPRESS, help=argparse.SUPPRESS
+    )
+    dataset_register.add_argument("--file", required=True)
+
+    task = subparsers.add_parser("task", help="Inspect tasks inside a dataset.")
+    task_sub = task.add_subparsers(dest="task_command")
+    task_get = task_sub.add_parser("get", help="Retrieve one task.")
+    task_get.add_argument(
+        "--json", action="store_true", default=argparse.SUPPRESS, help=argparse.SUPPRESS
+    )
+    task_get.add_argument("--dataset", required=True)
+    task_get.add_argument("task_id")
+
+    evaluate = subparsers.add_parser(
+        "evaluate", help="Score a submission against a registered dataset."
+    )
+    evaluate.add_argument(
+        "--json", action="store_true", default=argparse.SUPPRESS, help=argparse.SUPPRESS
+    )
+    evaluate.add_argument("--dataset", required=True)
+    evaluate.add_argument("--submission", required=True)
+
     return parser
 
 
@@ -158,10 +222,61 @@ def dispatch(args: argparse.Namespace) -> dict[str, Any] | None:
             metrics = json.loads(args.metrics)
             experiment = store.persist_metrics(args.experiment_id, metrics)
             return {"ok": True, "experiment": experiment.canonical_dict()}
+        if args.experiment_command == "evaluate":
+            submission = load_submission(args.submission)
+            experiment, report = evaluate_experiment(
+                store, args.experiment_id, submission
+            )
+            return {
+                "ok": True,
+                "experiment": experiment.canonical_dict(),
+                "report": report.model_dump(mode="json"),
+            }
         raise ResearchOSError(
             f"Unknown experiment subcommand: {args.experiment_command}"
         )
+    if args.command == "dataset":
+        if not args.dataset_command:
+            raise ResearchOSError("Missing dataset subcommand")
+        store = SQLiteStore(resolve_db_path(args.db))
+        if args.dataset_command == "load-builtin":
+            dataset = store.register_dataset(builtin_tasks_v1())
+            return {"ok": True, "dataset": dataset.canonical_dict()}
+        if args.dataset_command == "get":
+            dataset = store.get_dataset(args.version)
+            return {"ok": True, "dataset": dataset.canonical_dict()}
+        if args.dataset_command == "list":
+            datasets = [item.canonical_dict() for item in store.list_datasets()]
+            return {"ok": True, "datasets": datasets, "count": len(datasets)}
+        if args.dataset_command == "register":
+            dataset = store.register_dataset(load_dataset_file(args.file))
+            return {"ok": True, "dataset": dataset.canonical_dict()}
+        raise ResearchOSError(f"Unknown dataset subcommand: {args.dataset_command}")
+    if args.command == "task":
+        if args.task_command != "get":
+            raise ResearchOSError("Missing task subcommand")
+        store = SQLiteStore(resolve_db_path(args.db))
+        dataset = store.get_dataset(args.dataset)
+        task = dataset.get_task(args.task_id)
+        return {"ok": True, "task": task.model_dump(mode="json")}
+    if args.command == "evaluate":
+        store = SQLiteStore(resolve_db_path(args.db))
+        dataset = store.get_dataset(args.dataset)
+        report = score_submission(dataset, load_submission(args.submission))
+        return {"ok": True, "report": report.model_dump(mode="json")}
     raise ResearchOSError(f"Unknown command: {args.command}")
+
+
+def load_submission(path: str) -> Submission:
+    payload = json.loads(Path(path).read_text(encoding="utf-8"))
+    return Submission.model_validate(payload)
+
+
+def load_dataset_file(path: str) -> DatasetVersion:
+    payload = json.loads(Path(path).read_text(encoding="utf-8"))
+    if "content_hash" in payload:
+        return DatasetVersion.model_validate(payload)
+    return build_dataset(payload["dataset_id"], payload["version"], payload["tasks"])
 
 
 def create_from_args(store: SQLiteStore, args: argparse.Namespace) -> dict[str, Any]:
@@ -205,6 +320,11 @@ def emit_success(args: argparse.Namespace, payload: dict[str, Any]) -> None:
             print(f"- {check['name']}: {mark}")
             if check.get("detail"):
                 print(f"  {check['detail']}")
+        return
+    if command == "dataset" and args.dataset_command == "list":
+        print(f"{payload['count']} dataset(s)")
+        for dataset in payload["datasets"]:
+            print(f"{dataset['version']}\t{dataset['content_hash'][:12]}")
         return
     if command == "experiment" and args.experiment_command == "list":
         print(f"{payload['count']} experiment(s)")

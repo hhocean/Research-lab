@@ -4,15 +4,18 @@
 
 ResearchOS is an experiment-first toolkit for defining research tasks, recording controlled experiments, and preserving reproducible research records.
 
-The core research question is whether structured research memory can improve AI agents on multi-step, open-ended research tasks. v0.1 provides the experiment registry needed to run that comparison later.
+The core research question is whether structured research memory can improve AI agents on multi-step, open-ended research tasks. v0.2 adds a versioned task and deterministic scoring so that comparison can start.
 
 ## Current status
 
-**v0.1 vertical slice.** This release provides:
+**v0.2 measurable task slice.** This release provides:
 
 - A typed experiment schema with validation
 - Explicit lifecycle states
 - SQLite-backed persistence
+- Versioned research datasets
+- A built-in sourced-conclusion task
+- Deterministic evaluation scores
 - A CLI with JSON output
 - A reproducible verification workflow
 
@@ -37,7 +40,7 @@ researchos doctor --json
 researchos experiment create --json \
   --experiment-id agent-eval-001 \
   --hypothesis "Structured memory improves task completion on multi-step tasks" \
-  --task-name research_task_completion \
+  --task-name cite-sources-001 \
   --dataset-version tasks-v1 \
   --model-name baseline-agent \
   --parameters '{"temperature": 0, "max_steps": 10}' \
@@ -48,6 +51,9 @@ researchos experiment list --json
 researchos experiment set-status --json agent-eval-001 RUNNING
 researchos experiment set-metrics --json agent-eval-001 --metrics '{"success_rate": 0.81}'
 researchos experiment set-status --json agent-eval-001 COMPLETED
+researchos dataset load-builtin --json
+researchos task get --json --dataset tasks-v1 cite-sources-001
+researchos evaluate --json --dataset tasks-v1 --submission submission.json
 researchos verify --json
 ```
 

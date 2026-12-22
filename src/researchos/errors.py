@@ -56,3 +56,38 @@ class StoreError(ResearchOSError):
 
 class MetricsStateError(ResearchOSError):
     code = "METRICS_STATE_ERROR"
+
+
+class DatasetValidationError(ResearchOSError):
+    code = "DATASET_VALIDATION_ERROR"
+
+
+class DatasetNotFoundError(ResearchOSError):
+    code = "DATASET_NOT_FOUND"
+
+    def __init__(self, version: str) -> None:
+        super().__init__(f"Dataset version not found: {version}")
+        self.version = version
+
+
+class DatasetVersionConflictError(ResearchOSError):
+    code = "DATASET_VERSION_CONFLICT"
+
+    def __init__(self, version: str) -> None:
+        super().__init__(
+            f"Dataset version {version} already exists with different content"
+        )
+        self.version = version
+
+
+class TaskNotFoundError(ResearchOSError):
+    code = "TASK_NOT_FOUND"
+
+    def __init__(self, version: str, task_id: str) -> None:
+        super().__init__(f"Task {task_id} not found in dataset {version}")
+        self.version = version
+        self.task_id = task_id
+
+
+class EvaluationError(ResearchOSError):
+    code = "EVALUATION_ERROR"

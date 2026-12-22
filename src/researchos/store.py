@@ -11,7 +11,11 @@ from pathlib import Path
 
 from pydantic import ValidationError
 
+from researchos.dataset import DatasetVersion
 from researchos.errors import (
+    DatasetNotFoundError,
+    DatasetValidationError,
+    DatasetVersionConflictError,
     DuplicateExperimentError,
     ExperimentNotFoundError,
     ExperimentValidationError,
@@ -30,6 +34,12 @@ CREATE TABLE IF NOT EXISTS experiments (
 );
 CREATE INDEX IF NOT EXISTS idx_experiments_created
     ON experiments (created_at, experiment_id);
+CREATE TABLE IF NOT EXISTS datasets (
+    version TEXT PRIMARY KEY NOT NULL,
+    record_json TEXT NOT NULL,
+    content_hash TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
 """
 
 
@@ -156,6 +166,63 @@ class SQLiteStore:
             raise StoreError(f"Failed to update lifecycle state: {exc}") from exc
         return self.get_experiment(experiment_id)
 
+    def register_dataset(self, dataset: DatasetVersion) -> DatasetVersion:
+        record = self._validated_dataset(dataset)
+        try:
+            with self._transaction() as connection:
+                row = connection.execute(
+                    "SELECT record_json, content_hash FROM datasets WHERE version = ?",
+                    (record.version,),
+                ).fetchone()
+                if row is not None:
+                    if row["content_hash"] == record.content_hash:
+                        return self._decode_dataset(row["record_json"])
+                    raise DatasetVersionConflictError(record.version)
+                connection.execute(
+                    """
+                    INSERT INTO datasets (
+                        version, record_json, content_hash, created_at
+                    ) VALUES (?, ?, ?, ?)
+                    """,
+                    (
+                        record.version,
+                        record.canonical_json(),
+                        record.content_hash,
+                        record.created_at.isoformat(),
+                    ),
+                )
+        except DatasetVersionConflictError:
+            raise
+        except sqlite3.Error as exc:
+            raise StoreError(f"Failed to register dataset: {exc}") from exc
+        return self.get_dataset(record.version)
+
+    def get_dataset(self, version: str) -> DatasetVersion:
+        try:
+            with self._connect() as connection:
+                row = connection.execute(
+                    "SELECT record_json FROM datasets WHERE version = ?",
+                    (version,),
+                ).fetchone()
+        except sqlite3.Error as exc:
+            raise StoreError(f"Failed to read dataset: {exc}") from exc
+        if row is None:
+            raise DatasetNotFoundError(version)
+        return self._decode_dataset(row["record_json"])
+
+    def list_datasets(self) -> list[DatasetVersion]:
+        try:
+            with self._connect() as connection:
+                rows = connection.execute(
+                    """
+                    SELECT record_json FROM datasets
+                    ORDER BY created_at ASC, version ASC
+                    """
+                ).fetchall()
+        except sqlite3.Error as exc:
+            raise StoreError(f"Failed to list datasets: {exc}") from exc
+        return [self._decode_dataset(row["record_json"]) for row in rows]
+
     def persist_metrics(
         self, experiment_id: str, metrics: dict[str, float]
     ) -> Experiment:
@@ -198,6 +265,19 @@ class SQLiteStore:
             return Experiment.model_validate(payload)
         except (json.JSONDecodeError, ValidationError) as exc:
             raise StoreError(f"Stored experiment record is corrupt: {exc}") from exc
+
+    def _validated_dataset(self, dataset: DatasetVersion) -> DatasetVersion:
+        try:
+            return DatasetVersion.model_validate(dataset.model_dump())
+        except ValidationError as exc:
+            raise DatasetValidationError(str(exc)) from exc
+
+    def _decode_dataset(self, record_json: str) -> DatasetVersion:
+        try:
+            payload = json.loads(record_json)
+            return DatasetVersion.model_validate(payload)
+        except (json.JSONDecodeError, ValidationError) as exc:
+            raise StoreError(f"Stored dataset record is corrupt: {exc}") from exc
 
     def _write_row(
         self,

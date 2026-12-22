@@ -1,6 +1,6 @@
 # ResearchOS architecture
 
-ResearchOS v0.1 is a local experiment registry. It stores validated experiment records and enforces lifecycle rules.
+ResearchOS is a local experiment registry. v0.2 adds versioned research tasks and deterministic scoring on top of validated experiment records.
 
 ## Modules
 
@@ -12,6 +12,9 @@ ResearchOS v0.1 is a local experiment registry. It stores validated experiment r
 | `researchos.cli` | `doctor`, `experiment`, and `verify` commands |
 | `researchos.doctor` | Environment checks |
 | `researchos.verify` | Lint, type check, and test orchestration |
+| `researchos.dataset` | Versioned tasks, sources, and content hashes |
+| `researchos.evaluate` | Deterministic submission scoring |
+| `researchos.builtin` | Built-in `tasks-v1` dataset |
 
 `ai-infrastructure-research/` is a separate nested research project. It is not part of the ResearchOS runtime.
 
@@ -49,6 +52,18 @@ Metrics may be written only in `RUNNING` or `COMPLETED`. A `COMPLETED` record mu
 ## Persistence
 
 SQLite stores one canonical JSON document per experiment. `experiment_id` is the primary key. Writes use `BEGIN IMMEDIATE` and roll back on failure. Reads return records ordered by `created_at`, then `experiment_id`.
+
+## Datasets and scoring
+
+A dataset version is immutable. Re-registering the same `version` with the same `content_hash` is idempotent. The same version with different content raises `DATASET_VERSION_CONFLICT`.
+
+The built-in task `cite-sources-001` asks for a sourced conclusion. Scoring is deterministic:
+
+- `has_conclusion`
+- `cites_required_sources`
+- `claims_are_sourced`
+- `within_step_budget`
+- `score`: mean of the four criteria
 
 ## Configuration
 
